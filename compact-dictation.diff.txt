@@ -1,0 +1,563 @@
+diff --git a/ios/HEXMobile/FullKeyboardSnapshotStage.swift b/ios/HEXMobile/FullKeyboardSnapshotStage.swift
+index 115afa06..7e4f57a8 100644
+--- a/ios/HEXMobile/FullKeyboardSnapshotStage.swift
++++ b/ios/HEXMobile/FullKeyboardSnapshotStage.swift
+@@ -257,6 +257,12 @@ struct FullKeyboardSnapshotStage: View {
+             ? Color(red: 0x09 / 255, green: 0x0A / 255, blue: 0x0C / 255)
+             : Color(red: 0xF5 / 255, green: 0xF6 / 255, blue: 0xF8 / 255)
+         let backdrop = FullKeyboardPalette(isDark: darkApp || darkField).backdrop
++        let compact = state == "compact-dictation"
++        let keyboardHeight = compact
++            ? FullKeyboardView.compactDictationHeight(
++                metrics: KeyboardMetrics.for(.portrait, posture: .unfoldedWide), orientation: .portrait
++            )
++            : KeyboardLayout.height(for: .portrait, numberRow: FullKeyboardSettings().numberRow)
+         VStack(spacing: 0) {
+             Spacer()
+             Text(landed ?? draft)
+@@ -272,12 +278,13 @@ struct FullKeyboardSnapshotStage: View {
+                 .padding(.horizontal, 14)
+                 .padding(.bottom, 10)
+             FullKeyboardFixture(state: state, draft: draft, darkKeyboard: darkApp || darkField)
+-                .frame(height: KeyboardLayout.height(for: .portrait, numberRow: FullKeyboardSettings().numberRow)
++                .frame(height: keyboardHeight
+                     + (state == "emoji-search" ? KeyboardMetrics.for(.portrait).stripHeight : 0)
+                     // `--short-by 20`: a view shorter than the keyboard asks for, as iOS gives in Spotlight.
+                     - (Self.argument(after: "--short-by").flatMap(Double.init).map { CGFloat($0) } ?? 0))
+                 .background(Color(uiColor: backdrop).ignoresSafeArea(edges: .bottom))
+         }
++        .ignoresSafeArea(.container, edges: compact ? .horizontal : [])
+         .background(canvas.ignoresSafeArea())
+         .preferredColorScheme(darkApp ? .dark : .light)
+         .onReceive(NotificationCenter.default.publisher(for: MotionTrace.landed)) { note in
+@@ -312,7 +319,7 @@ private struct FullKeyboardFixture: UIViewRepresentable {
+         let now: TimeInterval = 10_000
+         let warm = KeyboardSnapshot(state: .ready, heartbeat: now - 0.1, expiresAt: now + 14 * 60)
+         switch state {
+-        case "recording", "live-words":
++        case "recording", "live-words", "compact-dictation":
+             model.configureFixture(
+                 snapshot: KeyboardSnapshot(
+                     state: .recording,
+@@ -351,6 +358,10 @@ private struct FullKeyboardFixture: UIViewRepresentable {
+         }
+ 
+         DictationLanguageFixture.apply(to: model)
++        if state == "compact-dictation" {
++            model.liveText.begin(showsPreview: true, typesIntoField: false)
++            model.liveText.update(LiveTranscript(settled: "I should be home by seven thirty. Start without me.", tentative: ""))
++        }
+         let view = FullKeyboardView(model: model, target: context.coordinator.target)
+         if state.hasPrefix("emoji") {
+             view.emojiOverride = true
+@@ -368,6 +379,8 @@ private struct FullKeyboardFixture: UIViewRepresentable {
+         view.orientationOverride = .portrait
+         view.drawsBackdrop = true
+         view.prepareForField()
++        view.compactDictationEnabled = state == "compact-dictation"
++        if state == "compact-dictation" { view.engine.joinsUnfoldedKeyboard = true }
+         view.warmUpTextCheckerAsync()
+ 
+         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+diff --git a/ios/HEXMobile/Settings/ExperimentsSettingsPage.swift b/ios/HEXMobile/Settings/ExperimentsSettingsPage.swift
+index 4f9dc2d8..e57f72cb 100644
+--- a/ios/HEXMobile/Settings/ExperimentsSettingsPage.swift
++++ b/ios/HEXMobile/Settings/ExperimentsSettingsPage.swift
+@@ -106,6 +106,14 @@ struct ExperimentsSettingsPage: View {
+             whileDictatingRow
+             SettingsDivider()
+ 
++            SettingsToggleRow(
++                title: String(localized: "Compact keyboard while dictating"),
++                detail: String(localized: "Replaces the keys with the recording controls and one line of live text"),
++                isOn: keyboardBinding(\.compactDictation)
++            )
++
++            SettingsDivider()
++
+             SettingsToggleRow(
+                 title: String(localized: "Two-language dictation"),
+                 detail: String(localized: "Checks a second keyboard language and keeps the better match"),
+diff --git a/ios/HEXMobileTests/DictationLearningTests.swift b/ios/HEXMobileTests/DictationLearningTests.swift
+index 3a5b4bae..7e22f18e 100644
+--- a/ios/HEXMobileTests/DictationLearningTests.swift
++++ b/ios/HEXMobileTests/DictationLearningTests.swift
+@@ -693,6 +693,7 @@ final class LiveDictationTests: XCTestCase {
+         let t0 = 10_000.0
+         let model = KeyboardViewModel()
+         let view = FullKeyboardView(model: model, target: FixtureTextTarget(text: ""))
++        view.compactDictationEnabled = false
+         view.engine.posture = .unfoldedWide
+         view.engine.windowInset = 75
+         view.frame = CGRect(x: 0, y: 0, width: 801, height: KeyboardLayout.height(for: .portrait, posture: .unfoldedWide))
+@@ -716,11 +717,62 @@ final class LiveDictationTests: XCTestCase {
+         XCTAssertEqual(words.frame.maxX, 801, accuracy: 0.5, "the panel still spans the keys")
+     }
+ 
++    @MainActor
++    func testCompactDictationKeepsControlsAndOneLineUntilTheKeyboardReturns() throws {
++        let (view, model) = recordingKeyboard(showsPreview: true, typesIntoField: false)
++        view.orientationOverride = .portrait
++        view.engine.posture = .unfoldedWide
++        view.engine.joinsUnfoldedKeyboard = true
++        view.frame.size.width = 801
++        view.layoutIfNeeded()
++        let typingHeight = view.preferredHeight
++        let header = view.recordingPanelFrame
++        view.onPreferredHeightChange = { [weak view] in
++            guard let view else { return }
++            view.frame.size.height = view.preferredHeight
++        }
++
++        view.compactDictationEnabled = true
++        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
++        view.layoutIfNeeded()
++        let preview = try XCTUnwrap(view.subviews.compactMap { $0 as? LiveDictationPreviewView }.first)
++        preview.layoutIfNeeded()
++        XCTAssertLessThan(view.preferredHeight, typingHeight / 2)
++        XCTAssertTrue(view.plane.isHidden)
++        XCTAssertEqual(view.recordingPanelFrame, header)
++        XCTAssertEqual(preview.frame.minY, header.maxY, accuracy: 0.5)
++        XCTAssertEqual(preview.frame.maxY, view.bounds.maxY, accuracy: 0.5)
++        XCTAssertEqual(preview.words.bounds.height, preview.words.lineHeight, accuracy: 0.5)
++
++        var stopped = false
++        var cancelled = false
++        model.onStopTap = { stopped = true }
++        model.onCancelTap = { cancelled = true }
++        try XCTUnwrap(control(in: view, labelled: "Done")).sendActions(for: .touchUpInside)
++        try XCTUnwrap(control(in: view, labelled: "Cancel dictation")).sendActions(for: .touchUpInside)
++        XCTAssertTrue(stopped)
++        XCTAssertTrue(cancelled)
++
++        model.configureFixture(
++            snapshot: KeyboardSnapshot(state: .transcribing, heartbeat: 10_001, expiresAt: 10_100, jobID: "live"),
++            now: 10_001
++        )
++        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
++        XCTAssertTrue(view.isCompactDictation)
++
++        model.configureFixture(snapshot: .offline, now: 10_002)
++        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
++        XCTAssertFalse(view.plane.isHidden)
++        XCTAssertEqual(view.preferredHeight, typingHeight, accuracy: 0.5)
++        XCTAssertEqual(view.bounds.height, typingHeight, accuracy: 0.5)
++    }
++
+     @MainActor
+     private func recordingKeyboard(showsPreview: Bool, typesIntoField: Bool) -> (FullKeyboardView, KeyboardViewModel) {
+         let t0 = 10_000.0
+         let model = KeyboardViewModel()
+         let view = FullKeyboardView(model: model, target: FixtureTextTarget(text: ""))
++        view.compactDictationEnabled = false
+         view.frame = CGRect(x: 0, y: 0, width: 402, height: 262)
+         view.layoutIfNeeded()
+         if showsPreview || typesIntoField { model.liveText.begin(showsPreview: showsPreview, typesIntoField: typesIntoField) }
+diff --git a/ios/HEXMobileTests/EmojiPanelLettersKeyTests.swift b/ios/HEXMobileTests/EmojiPanelLettersKeyTests.swift
+index e868d050..c7feac79 100644
+--- a/ios/HEXMobileTests/EmojiPanelLettersKeyTests.swift
++++ b/ios/HEXMobileTests/EmojiPanelLettersKeyTests.swift
+@@ -148,6 +148,35 @@ final class EmojiPanelLettersKeyTests: XCTestCase {
+         assertDrawnEverywhere(results, "the search's results")
+     }
+ 
++    func testModelRefreshPreservesEmojiPanelKeysAndSearchWithCompactDictationOnOrOff() throws {
++        for compactEnabled in [false, true] {
++            let model = KeyboardViewModel()
++            let view = FullKeyboardView(model: model, target: FixtureTextTarget())
++            view.compactDictationEnabled = compactEnabled
++            view.emojiOverride = true
++            view.makeEmojiUsage = { EmojiUsageStore(defaults: self.defaults) }
++            view.frame = CGRect(x: 0, y: 0, width: 402, height: 306)
++            view.layoutIfNeeded()
++            view.openEmojiPanel()
++            _ = try XCTUnwrap(view.emojiPanel)
++            XCTAssertTrue(view.plane.isHidden)
++
++            model.needsGlobeKey.toggle()
++            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
++            XCTAssertTrue(view.plane.isHidden, "the emoji grid replaces the letter keys; compact dictation enabled: \(compactEnabled)")
++
++            view.beginEmojiSearch()
++            model.needsGlobeKey.toggle()
++            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
++            XCTAssertFalse(view.plane.isHidden, "emoji search uses the letter keys")
++
++            view.endEmojiSearch()
++            model.needsGlobeKey.toggle()
++            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
++            XCTAssertTrue(view.plane.isHidden, "closing search returns to the emoji grid")
++        }
++    }
++
+     func testKoreanEmojiPanelShowsHangulOnLettersKeyAndNonEmptyLocalizedCategories() throws {
+         let model = KeyboardViewModel()
+         let view = FullKeyboardView(model: model, target: FixtureTextTarget())
+diff --git a/ios/HEXMobileTests/KeyboardLayoutTests.swift b/ios/HEXMobileTests/KeyboardLayoutTests.swift
+index 38f8e7b1..dcdb132f 100644
+--- a/ios/HEXMobileTests/KeyboardLayoutTests.swift
++++ b/ios/HEXMobileTests/KeyboardLayoutTests.swift
+@@ -3923,6 +3923,20 @@ final class FullKeyboardSettingsTests: XCTestCase {
+         XCTAssertFalse(settings.joinsKeyboardWhenUnfolded)
+     }
+ 
++    func testCompactDictationDefaultsOffAndPersistsExplicitChoice() throws {
++        let suite = "FullKeyboardSettingsTests-\(UUID().uuidString)"
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
++        defer { defaults.removePersistentDomain(forName: suite) }
++        let settings = FullKeyboardSettings(defaults: defaults)
++        XCTAssertFalse(settings.compactDictation)
++        XCTAssertFalse(FullKeyboardSettings(defaults: nil).compactDictation, "without the App Group")
++
++        settings.compactDictation = true
++        XCTAssertTrue(FullKeyboardSettings(defaults: defaults).compactDictation)
++        settings.compactDictation = false
++        XCTAssertFalse(FullKeyboardSettings(defaults: defaults).compactDictation)
++    }
++
+     /// Settings › Labs › Dvorak punctuation keys is off by default, keeps its App Group
+     /// key, and `--experiment-dvorak-punctuation` turns it on.
+     func testDvorakPunctuationIsOffByDefault() throws {
+diff --git a/ios/HEXShared/FullKeyboard/FullKeyboardSettings.swift b/ios/HEXShared/FullKeyboard/FullKeyboardSettings.swift
+index 4e1e1927..d8e7c9f7 100644
+--- a/ios/HEXShared/FullKeyboard/FullKeyboardSettings.swift
++++ b/ios/HEXShared/FullKeyboard/FullKeyboardSettings.swift
+@@ -108,6 +108,7 @@ struct FullKeyboardSettings {
+         static let keyFlicks = "settings.keyboardKeyFlicks"
+         static let dictationBarAutoStart = "settings.dictationBarAutoStart"
+         static let joinKeyboardWhenUnfolded = "experiments.joinKeyboardWhenUnfolded"
++        static let compactDictation = "experiments.compactDictation"
+         static let dvorakPunctuation = "experiments.dvorakPunctuation"
+         static let commaPeriodKeys = "experiments.commaPeriodKeys"
+         static let quickAccents = "experiments.quickAccents"
+@@ -410,6 +411,13 @@ struct FullKeyboardSettings {
+         nonmutating set { defaults?.set(newValue, forKey: Key.joinKeyboardWhenUnfolded) }
+     }
+ 
++    /// Settings › Labs › Compact keyboard while dictating (off by default). Keep recording
++    /// controls and one line of live text instead of the full keyboard's key rows.
++    var compactDictation: Bool {
++        get { defaults?.bool(forKey: Key.compactDictation) ?? false }
++        nonmutating set { defaults?.set(newValue, forKey: Key.compactDictation) }
++    }
++
+     /// Settings › Labs › Dvorak punctuation keys (off by default): English's Dvorak
+     /// letters gain comma and period on row 1, ahead of P, and a semicolon left of the space
+     /// bar, which type `<`, `>` and `:` with shift. Stored as `experiments.dvorakPunctuation`.
+diff --git a/ios/HEXShared/FullKeyboard/View/FullKeyboardView+Settings.swift b/ios/HEXShared/FullKeyboard/View/FullKeyboardView+Settings.swift
+index 977c10d0..9a88100f 100644
+--- a/ios/HEXShared/FullKeyboard/View/FullKeyboardView+Settings.swift
++++ b/ios/HEXShared/FullKeyboard/View/FullKeyboardView+Settings.swift
+@@ -91,6 +91,7 @@ extension FullKeyboardView {
+ 
+     func syncSettings() {
+         let kbSettings = FullKeyboardSettings()
++        compactDictationEnabled = kbSettings.compactDictation
+         var stripNeedsRefresh = false
+         var appearanceNeedsRefresh = false
+         engine.performBatchUpdates {
+diff --git a/ios/HEXShared/FullKeyboard/View/FullKeyboardView.swift b/ios/HEXShared/FullKeyboard/View/FullKeyboardView.swift
+index bfb4b609..2893e3c5 100644
+--- a/ios/HEXShared/FullKeyboard/View/FullKeyboardView.swift
++++ b/ios/HEXShared/FullKeyboard/View/FullKeyboardView.swift
+@@ -46,6 +46,11 @@ final class FullKeyboardView: UIView {
+     /// (`StripRevealMask`); only while the bar is coming, shown, or going.
+     var wordsMask: StripRevealMask?
+     var recordingPanel: HexKeyRecordingPanel?
++    var compactDictationEnabled = FullKeyboardSettings().compactDictation {
++        didSet {
++            if compactDictationEnabled != oldValue { scheduleRefreshFromModel() }
++        }
++    }
+     /// The words so far over the keys while recording (Show words as you speak).
+     let livePreview = LiveDictationPreviewHost()
+     private var styleMenu: HexStyleMenuView?
+@@ -405,16 +410,28 @@ final class FullKeyboardView: UIView {
+     private var padOrientation: KeyboardOrientation?
+ 
+     var preferredHeight: CGFloat {
+-        keysHeight + lift
++        isCompactDictation
++            ? Self.compactDictationHeight(metrics: keyboardMetrics, orientation: orientation)
++            : keysHeight + lift
+     }
+ 
+-    /// The strip and the keys, without the lift.
+-    private var keysHeight: CGFloat {
+-        KeyboardLayout.height(
+-            for: orientation, posture: engine.posture, phoneSize: engine.phoneSize, pad: engine.pad, numberRow: engine.hasNumberRow
++    private var keyboardMetrics: KeyboardMetrics {
++        KeyboardMetrics.for(
++            orientation, posture: engine.posture, phoneSize: engine.phoneSize, pad: engine.pad, numberRow: engine.hasNumberRow
+         )
+     }
+ 
++    private var keysHeight: CGFloat { keyboardMetrics.totalHeight }
++
++    /// Don't move the keyboard under a held push-to-talk finger.
++    var isCompactDictation: Bool {
++        compactDictationEnabled && showsRecording && !hexKey.isTracking && barHoldTouch == nil
++    }
++
++    static func compactDictationHeight(metrics: KeyboardMetrics, orientation: KeyboardOrientation) -> CGFloat {
++        metrics.stripTop + metrics.stripHeight + LiveDictationPreviewView.compactHeight(for: orientation)
++    }
++
+     /// Room above the strip for the emoji search results. The strip itself keeps its height in
+     /// every state, the recording bar's included.
+     private var lift: CGFloat { emojiSearchLift }
+@@ -730,7 +747,7 @@ final class FullKeyboardView: UIView {
+             engine.orientation = orientation
+             engine.horizontalInset = isLandscape ? max(safeAreaInsets.left, safeAreaInsets.right) : 0
+             engine.width = bounds.width
+-            engine.availableHeight = bounds.height - lift
++            engine.availableHeight = isCompactDictation ? keysHeight : bounds.height - lift
+         }
+         engine.typingLog?.commitGeometry()
+         syncSpatialAutocorrect()
+@@ -772,7 +789,8 @@ final class FullKeyboardView: UIView {
+             hexKey.keycapFrame = hex.frame.offsetBy(dx: -hex.hitFrame.minX, dy: -hex.hitFrame.minY)
+             hexKey.markCenterY = layout.metrics.stripTop + layout.metrics.stripTextCenter - hex.hitFrame.minY
+         }
+-        if let globe = layout.key(.globe), (emojiPanel == nil || routedTarget.isSearching) && clipboardPanel == nil {
++        if let globe = layout.key(.globe), !isCompactDictation,
++           (emojiPanel == nil || routedTarget.isSearching) && clipboardPanel == nil {
+             globeButton.isHidden = false
+             globeButton.frame = globe.hitFrame.offsetBy(dx: 0, dy: lift)
+         } else {
+@@ -853,6 +871,12 @@ final class FullKeyboardView: UIView {
+         if recording != showsRecording {
+             setRecording(recording)
+         }
++        // Emoji and clipboard own key visibility while their panels are open.
++        if emojiPanel == nil, clipboardPanel == nil, plane.isHidden != isCompactDictation {
++            plane.isHidden = isCompactDictation
++            setNeedsLayout()
++            onPreferredHeightChange?()
++        }
+         livePreview.sync()
+         refreshRecordingPanel()
+         // A language picked in the switch changes the layout at once when it follows dictation.
+@@ -1166,6 +1190,7 @@ final class FullKeyboardView: UIView {
+         dictatingFromHexKey = false
+         typingLog?.ui("dictation_stop", [TypingLogField("from", .string(source))])
+         model.onStopTap?()
++        scheduleRefreshFromModel()
+     }
+ 
+     // MARK: - Holding the bar
+@@ -1226,6 +1251,7 @@ final class FullKeyboardView: UIView {
+         }
+         // As the Hex key's: a hold that already fired keeps dictating (Done finishes it).
+         endBarHold()
++        if showsRecording { scheduleRefreshFromModel() }
+     }
+ 
+     private func barHoldElapsed() {
+diff --git a/ios/HEXShared/LiveDictationPreview.swift b/ios/HEXShared/LiveDictationPreview.swift
+index 4d3c90df..c1a53c1d 100644
+--- a/ios/HEXShared/LiveDictationPreview.swift
++++ b/ios/HEXShared/LiveDictationPreview.swift
+@@ -12,6 +12,7 @@ import UIKit
+ final class LiveDictationPreviewView: UIView {
+     var palette = FullKeyboardPalette(isDark: false) { didSet { if palette != oldValue { render() } } }
+     var orientation: KeyboardOrientation = .portrait { didSet { if orientation != oldValue { render() } } }
++    var isProcessing = false { didSet { if isProcessing != oldValue { render() } } }
+     /// Where the words sit inside this view: the keys' own edges.
+     var textInsets: UIEdgeInsets = .zero { didSet { if textInsets != oldValue { setNeedsLayout() } } }
+     /// Where the keyboard has its own globe key (an iPhone with a Home button), its keycap in
+@@ -38,6 +39,20 @@ final class LiveDictationPreviewView: UIView {
+     private var finished = false
+ 
+     static let placeholder = String(localized: "Listening…")
++    static let compactTopInset: CGFloat = 3
++    static let compactBottomInset: CGFloat = 6
++
++    static func compactHeight(for orientation: KeyboardOrientation) -> CGFloat {
++        compactTopInset + LiveWordsView.lineHeight(for: font(for: orientation)) + compactBottomInset
++    }
++
++    private static func font(for orientation: KeyboardOrientation) -> UIFont {
++        .systemFont(ofSize: orientation == .landscape ? 19 : 23, weight: .regular)
++    }
++
++    private var placeholder: String {
++        isProcessing ? String(localized: "Transcribing…") : Self.placeholder
++    }
+     /// A touch that lands this soon after the words appear is the end of the tap that started
+     /// the dictation or a thumb settling where the keys were, not a tap on the words: the swap's
+     /// longer half (the words coming in) and a tenth of a second more.
+@@ -69,7 +84,7 @@ final class LiveDictationPreviewView: UIView {
+     func show(_ next: LiveTranscript) {
+         guard next != transcript else { return }
+         transcript = next
+-        accessibilityLabel = next.isEmpty ? Self.placeholder : next.text
++        accessibilityLabel = next.isEmpty ? placeholder : next.text
+         words.show(text: next.text, settled: next.settled.count)
+     }
+ 
+@@ -77,7 +92,7 @@ final class LiveDictationPreviewView: UIView {
+         super.layoutSubviews()
+         // The words' box, with the band above it where a line leaving the top fades out.
+         let box = bounds.inset(by: textInsets)
+-        words.frame = CGRect(x: box.minX, y: box.minY - LiveWordsView.edge, width: box.width, height: box.height + LiveWordsView.edge)
++        words.frame = CGRect(x: box.minX, y: box.minY - words.fadeHeight, width: box.width, height: box.height + words.fadeHeight)
+     }
+ 
+     /// A touch anywhere on it stays with it.
+@@ -139,8 +154,9 @@ final class LiveDictationPreviewView: UIView {
+         globe.palette = palette
+         globe.isLandscape = orientation == .landscape
+         words.palette = palette
+-        words.font = .systemFont(ofSize: orientation == .landscape ? 19 : 23, weight: .regular)
+-        accessibilityLabel = transcript.isEmpty ? Self.placeholder : transcript.text
++        words.font = Self.font(for: orientation)
++        words.placeholder = placeholder
++        accessibilityLabel = transcript.isEmpty ? placeholder : transcript.text
+     }
+ }
+ 
+@@ -214,12 +230,19 @@ final class LiveDictationPreviewHost {
+         let live = keyboard.model.liveText
+         let phase = keyboard.model.stagePhase
+         let isListening = phase == .recording || phase == .transcribing
+-        guard keyboard.showsRecording, isListening, live.showsPreview, let transcript else {
++        let compact = keyboard.isCompactDictation
++        let shownTranscript = live.showsPreview ? transcript : nil
++        guard keyboard.showsRecording, compact || (isListening && shownTranscript != nil) else {
+             hide()
+             return
+         }
+         let preview = self.preview ?? show(in: keyboard)
+-        preview.show(transcript)
++        preview.isProcessing = compact && phase == .transcribing
++        if let shownTranscript {
++            preview.show(shownTranscript)
++        } else if phase != .transcribing || !live.showsPreview {
++            preview.show(LiveTranscript())
++        }
+     }
+ 
+     private func show(in keyboard: FullKeyboardView) -> LiveDictationPreviewView {
+@@ -290,8 +313,22 @@ final class LiveDictationPreviewHost {
+     func layout() {
+         guard let preview, let keyboard else { return }
+         let layout = keyboard.engine.layout
+-        preview.frame = layout.keysAreaFrame.offsetBy(dx: keyboard.plane.frame.minX, dy: keyboard.plane.frame.minY)
+         let column = layout.liveColumn
++        preview.orientation = keyboard.orientation
++        preview.words.showsFadingLine = !keyboard.isCompactDictation
++        if keyboard.isCompactDictation {
++            preview.frame = CGRect(
++                x: 0, y: keyboard.recordingPanelFrame.maxY, width: keyboard.bounds.width,
++                height: LiveDictationPreviewView.compactHeight(for: keyboard.orientation)
++            )
++            preview.globeFrame = nil
++            preview.textInsets = UIEdgeInsets(
++                top: LiveDictationPreviewView.compactTopInset, left: column.lowerBound + 4,
++                bottom: LiveDictationPreviewView.compactBottomInset, right: preview.bounds.width - column.upperBound + 4
++            )
++            return
++        }
++        preview.frame = layout.keysAreaFrame.offsetBy(dx: keyboard.plane.frame.minX, dy: keyboard.plane.frame.minY)
+         var bottom: CGFloat = 10
+         // The globe keeps working where the keyboard has one: its button is above the words.
+         if let globe = layout.key(.globe), !keyboard.globeButton.isHidden {
+@@ -308,6 +345,5 @@ final class LiveDictationPreviewHost {
+             bottom: bottom,
+             right: preview.bounds.width - column.upperBound + 4
+         )
+-        preview.orientation = keyboard.orientation
+     }
+ }
+diff --git a/ios/HEXShared/LiveWordsView.swift b/ios/HEXShared/LiveWordsView.swift
+index 8d2f0700..4da28bf6 100644
+--- a/ios/HEXShared/LiveWordsView.swift
++++ b/ios/HEXShared/LiveWordsView.swift
+@@ -30,6 +30,10 @@ final class LiveWordsView: UIView {
+     var placeholder = "" { didSet { if placeholder != oldValue { relayout(animated: false) } } }
+     /// The band above the box where a line leaving the top fades out.
+     static let edge: CGFloat = 14
++    var showsFadingLine = true {
++        didSet { if showsFadingLine != oldValue { setNeedsLayout() } }
++    }
++    var fadeHeight: CGFloat { showsFadingLine ? Self.edge : 0 }
+ 
+     private let canvas = LiveWordsCanvas()
+     /// Scrolls (its bounds' origin moves) under the box and the band, which stay put.
+@@ -49,7 +53,11 @@ final class LiveWordsView: UIView {
+     private var slowestUpdate: CFTimeInterval = 0
+     private let reduceMotion = UIAccessibility.isReduceMotionEnabled
+ 
+-    var lineHeight: CGFloat { (font.lineHeight * 1.08).rounded(.up) }
++    static func lineHeight(for font: UIFont) -> CGFloat {
++        (font.lineHeight * 1.08).rounded(.up)
++    }
++
++    var lineHeight: CGFloat { Self.lineHeight(for: font) }
+ 
+     override init(frame: CGRect) {
+         super.init(frame: frame)
+@@ -63,7 +71,6 @@ final class LiveWordsView: UIView {
+         edgeMask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
+         edgeMask.startPoint = CGPoint(x: 0.5, y: 0)
+         edgeMask.endPoint = CGPoint(x: 0.5, y: 1)
+-        layer.mask = edgeMask
+     }
+ 
+     @available(*, unavailable)
+@@ -97,14 +104,16 @@ final class LiveWordsView: UIView {
+ 
+     override func layoutSubviews() {
+         super.layoutSubviews()
++        let geometryChanged = scroller.bounds.size != bounds.size || canvas.frame.minY != fadeHeight
+         CATransaction.begin()
+         CATransaction.setDisableActions(true)
+         edgeMask.frame = bounds
+-        edgeMask.locations = [0, NSNumber(value: Double(Self.edge / max(1, bounds.height)))]
++        layer.mask = showsFadingLine ? edgeMask : nil
++        edgeMask.locations = [0, NSNumber(value: Double(fadeHeight / max(1, bounds.height)))]
+         scroller.bounds.size = bounds.size
+         scroller.center = CGPoint(x: bounds.midX, y: bounds.midY)
+         CATransaction.commit()
+-        if canvas.bounds.width != bounds.width { relayout(animated: false) }
++        if geometryChanged { relayout(animated: false) }
+     }
+ 
+     /// Draws the words as they are now. Animated: the change cross-fades, and the block moves
+@@ -116,7 +125,7 @@ final class LiveWordsView: UIView {
+         let moves = animated && !reduceMotion
+         let attributed = attributedWords()
+         let height = canvas.layOut(attributed, width: bounds.width, lineHeight: lineHeight)
+-        let visible = max(lineHeight, bounds.height - Self.edge)
++        let visible = max(lineHeight, bounds.height - fadeHeight)
+         let overflow = height - visible
+         let target = overflow > 0 ? (overflow / lineHeight).rounded(.up) * lineHeight : 0
+         if animated {
+@@ -128,7 +137,7 @@ final class LiveWordsView: UIView {
+         }
+         CATransaction.begin()
+         CATransaction.setDisableActions(true)
+-        canvas.frame = CGRect(x: 0, y: Self.edge, width: bounds.width, height: max(height, lineHeight))
++        canvas.frame = CGRect(x: 0, y: fadeHeight, width: bounds.width, height: max(height, lineHeight))
+         CATransaction.commit()
+         canvas.setNeedsDisplay()
+         if target != scrolled {
+@@ -191,7 +200,7 @@ final class LiveWordsView: UIView {
+     /// The band above the box: a fade from clear at its top to opaque at the first line, or
+     /// clear all through once the words are at rest.
+     private func setBand(clear: Bool) {
+-        let band = Double(Self.edge / max(1, bounds.height))
++        let band = Double(fadeHeight / max(1, bounds.height))
+         let locations: [NSNumber] = clear ? [NSNumber(value: band * 0.99), NSNumber(value: band)] : [0, NSNumber(value: band)]
+         guard edgeMask.locations != locations else { return }
+         if !clear {
+@@ -209,7 +218,7 @@ final class LiveWordsView: UIView {
+         dropped += start
+         let shift = CGFloat(above) * lineHeight
+         let height = canvas.layOut(attributedWords(), width: bounds.width, lineHeight: lineHeight)
+-        canvas.frame = CGRect(x: 0, y: Self.edge, width: bounds.width, height: max(height, lineHeight))
++        canvas.frame = CGRect(x: 0, y: fadeHeight, width: bounds.width, height: max(height, lineHeight))
+         canvas.setNeedsDisplay()
+         scrolled -= shift
+         scroller.bounds.origin.y = scrolled
