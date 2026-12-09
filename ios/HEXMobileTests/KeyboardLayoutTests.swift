@@ -3923,6 +3923,21 @@ final class FullKeyboardSettingsTests: XCTestCase {
         XCTAssertFalse(settings.joinsKeyboardWhenUnfolded)
     }
 
+    /// Settings › Labs › Compact keyboard while dictating is off by default.
+    func testCompactDictationIsOffByDefault() throws {
+        let suite = "FullKeyboardSettingsTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = FullKeyboardSettings(defaults: defaults)
+        XCTAssertFalse(settings.compactDictation)
+        XCTAssertFalse(FullKeyboardSettings(defaults: nil).compactDictation, "without the App Group")
+
+        settings.compactDictation = true
+        XCTAssertTrue(FullKeyboardSettings(defaults: defaults).compactDictation)
+        settings.compactDictation = false
+        XCTAssertFalse(FullKeyboardSettings(defaults: defaults).compactDictation)
+    }
+
     /// Settings › Labs › Dvorak punctuation keys is off by default, keeps its App Group
     /// key, and `--experiment-dvorak-punctuation` turns it on.
     func testDvorakPunctuationIsOffByDefault() throws {

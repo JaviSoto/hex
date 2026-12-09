@@ -641,7 +641,10 @@ final class LiveDictationTests: XCTestCase {
         func finishes(down: TimeInterval, up: TimeInterval, path: [CGPoint] = [], lift: CGPoint? = nil) -> Bool {
             let words = LiveDictationPreviewView(frame: CGRect(x: 0, y: 0, width: 402, height: 220))
             var finished = 0
-            words.onFinish = { finished += 1 }
+            words.onFinish = {
+                finished += 1
+                return true
+            }
             let at = CGPoint(x: 200, y: 100)
             words.touchDown(at: at, time: words.shownAt + down)
             for step in path { words.touchMoved(to: CGPoint(x: at.x + step.x, y: at.y + step.y)) }
@@ -693,6 +696,7 @@ final class LiveDictationTests: XCTestCase {
         let t0 = 10_000.0
         let model = KeyboardViewModel()
         let view = FullKeyboardView(model: model, target: FixtureTextTarget(text: ""))
+        view.compactDictationEnabled = false
         view.engine.posture = .unfoldedWide
         view.engine.windowInset = 75
         view.frame = CGRect(x: 0, y: 0, width: 801, height: KeyboardLayout.height(for: .portrait, posture: .unfoldedWide))
@@ -717,10 +721,126 @@ final class LiveDictationTests: XCTestCase {
     }
 
     @MainActor
-    private func recordingKeyboard(showsPreview: Bool, typesIntoField: Bool) -> (FullKeyboardView, KeyboardViewModel) {
-        let t0 = 10_000.0
+    func testCompactDictationKeepsTheControlsAndShowsTheLastLine() throws {
+        let (view, model) = recordingKeyboard(showsPreview: true, typesIntoField: false)
+        let typingHeight = view.preferredHeight
+        let header = view.recordingPanelFrame
+        view.onPreferredHeightChange = { [weak view] in
+            guard let view else { return }
+            view.frame.size.height = view.preferredHeight
+        }
+
+        view.compactDictationEnabled = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        view.layoutIfNeeded()
+        let preview = try XCTUnwrap(view.subviews.compactMap { $0 as? LiveDictationPreviewView }.first)
+        preview.layoutIfNeeded()
+        XCTAssertLessThan(view.preferredHeight, typingHeight)
+        XCTAssertTrue(view.plane.isHidden)
+        XCTAssertEqual(view.recordingPanelFrame, header)
+        XCTAssertEqual(preview.frame.minY, header.maxY, accuracy: 0.5)
+        XCTAssertEqual(preview.frame.maxY, view.bounds.maxY, accuracy: 0.5)
+        XCTAssertNotNil(control(in: view, labelled: "Done"))
+        XCTAssertNotNil(control(in: view, labelled: "Cancel dictation"))
+        let globe = view.globeButton
+        XCTAssertTrue(preview.frame.contains(globe.frame))
+        XCTAssertTrue(view.hitTest(globe.center, with: nil) === globe, "iOS still needs Hex's keyboard switcher")
+
+        let words = preview.words
+        XCTAssertGreaterThanOrEqual(words.frame.minX, globe.frame.maxX)
+        let sentence = "We need to finish the design review before Friday and send it to the whole team."
+        model.liveText.update(LiveTranscript(settled: sentence, tentative: ""))
+        XCTAssertGreaterThan(words.scrollOffset, 0, "more than one line scrolls")
+        XCTAssertEqual(words.bounds.height, words.lineHeight, accuracy: 0.5)
+        XCTAssertEqual(words.scrollOffset + words.bounds.height, words.drawnHeight, accuracy: 0.5, "the last line is visible")
+
+        view.frame.size.height -= 20
+        view.layoutIfNeeded()
+        XCTAssertEqual(preview.frame.maxY, view.bounds.maxY, accuracy: 0.5)
+        XCTAssertTrue(words.isHidden, "there is no room for a whole line")
+        XCTAssertTrue(view.hitTest(globe.center, with: nil) === globe)
+
+        view.frame.size.height = view.preferredHeight
+        view.layoutIfNeeded()
+        XCTAssertFalse(words.isHidden)
+        model.liveText.end()
+        XCTAssertEqual(preview.transcript.text, sentence, "the recorder clears the source before publishing idle")
+
+        model.configureFixture(
+            snapshot: KeyboardSnapshot(state: .transcribing, heartbeat: 10_001, expiresAt: 10_100, jobID: "live"),
+            now: 10_001
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(view.isCompactDictation)
+
+        model.configureFixture(snapshot: .offline, now: 10_002)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(view.plane.isHidden)
+        XCTAssertEqual(view.preferredHeight, typingHeight, accuracy: 0.5)
+        XCTAssertEqual(view.bounds.height, typingHeight, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testCompactPreviewLeavesFinishingToTheRecordingBar() throws {
         let model = KeyboardViewModel()
         let view = FullKeyboardView(model: model, target: FixtureTextTarget(text: ""))
+        view.compactDictationEnabled = true
+        view.liveDictationTypesIntoField = false
+        view.frame = CGRect(x: 0, y: 0, width: 402, height: 262)
+        var stops = 0
+        model.onStopTap = { stops += 1 }
+        model.configureFixture(
+            snapshot: KeyboardSnapshot(state: .starting, heartbeat: 10_000, expiresAt: 10_100, jobID: "live"),
+            now: 10_000
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let preview = try XCTUnwrap(view.subviews.compactMap { $0 as? LiveDictationPreviewView }.first)
+        XCTAssertNil(preview.accessibilityCustomActions)
+        XCTAssertFalse(preview.accessibilityActivate())
+        XCTAssertEqual(stops, 0)
+
+        model.configureFixture(
+            snapshot: KeyboardSnapshot(state: .recording, heartbeat: 10_001, expiresAt: 10_100, jobID: "live"),
+            now: 10_001
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(preview.accessibilityCustomActions)
+        XCTAssertFalse(preview.accessibilityActivate())
+        XCTAssertEqual(stops, 0)
+        try XCTUnwrap(control(in: view, labelled: "Done")).sendActions(for: .touchUpInside)
+        XCTAssertEqual(stops, 1)
+    }
+
+    @MainActor
+    func testIntoFieldKeepsSendWithCompactDictationOn() throws {
+        let (view, _) = recordingKeyboard(showsPreview: false, typesIntoField: true, returnKeyType: .send)
+        let fullHeight = view.preferredHeight
+        view.compactDictationEnabled = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.preferredHeight, fullHeight)
+
+        let send = try XCTUnwrap(view.engine.layout.key(.returnKey))
+        let point = CGPoint(x: send.frame.midX, y: send.frame.midY)
+        XCTAssertTrue(view.hitTest(point, with: nil) === view.plane, "Send is still available while dictating")
+        var sends = 0
+        view.onReturnKey = { sends += 1 }
+        view.engine.touchBegan(id: 1, at: point)
+        view.engine.touchEnded(id: 1, at: point)
+        XCTAssertEqual(sends, 1)
+    }
+
+    @MainActor
+    private func recordingKeyboard(
+        showsPreview: Bool, typesIntoField: Bool, returnKeyType: UIReturnKeyType = .default
+    ) -> (FullKeyboardView, KeyboardViewModel) {
+        let t0 = 10_000.0
+        let model = KeyboardViewModel()
+        let target = FixtureTextTarget()
+        target.returnKeyType = returnKeyType
+        let view = FullKeyboardView(model: model, target: target)
+        view.compactDictationEnabled = false
+        view.liveDictationTypesIntoField = typesIntoField
         view.frame = CGRect(x: 0, y: 0, width: 402, height: 262)
         view.layoutIfNeeded()
         if showsPreview || typesIntoField { model.liveText.begin(showsPreview: showsPreview, typesIntoField: typesIntoField) }

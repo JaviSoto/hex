@@ -31,6 +31,8 @@ final class HexKeyControl: UIControl {
     var onHold: (() -> Void)?
     /// The finger lifted after a still hold: push to talk's finish.
     var onHoldRelease: (() -> Void)?
+    /// UIKit cancelled a fired hold, leaving the dictation running.
+    var onHoldCancelled: (() -> Void)?
     /// Points are in this control's coordinates.
     var onMenuOpen: ((CGPoint) -> Void)?
     var onMenuDrag: ((CGPoint) -> Void)?
@@ -136,8 +138,11 @@ final class HexKeyControl: UIControl {
     override func cancelTracking(with event: UIEvent?) {
         stopTimer()
         isHighlighted = false
+        let wasHeld = gesture.state == .fired
         if gesture.cancel() == .abandon {
             onPressAbandoned?()
+        } else if wasHeld {
+            onHoldCancelled?()
         }
     }
 

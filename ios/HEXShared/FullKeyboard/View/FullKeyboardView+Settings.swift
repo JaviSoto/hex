@@ -91,6 +91,8 @@ extension FullKeyboardView {
 
     func syncSettings() {
         let kbSettings = FullKeyboardSettings()
+        compactDictationEnabled = kbSettings.compactDictation
+        liveDictationTypesIntoField = LiveDictationSettings().typesIntoField
         var stripNeedsRefresh = false
         var appearanceNeedsRefresh = false
         engine.performBatchUpdates {

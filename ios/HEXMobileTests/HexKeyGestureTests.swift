@@ -65,9 +65,12 @@ final class HexKeyGestureTests: XCTestCase {
     func testHexKeyReportsThePressAndAbandonsOnlyACancelledOne() {
         let key = HexKeyControl(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         var presses = 0, abandoned = 0, dictations = 0
+        var holdCancelled = false
         key.onPress = { _ in presses += 1 }
         key.onPressAbandoned = { abandoned += 1 }
         key.onHold = { dictations += 1 }
+        key.onHoldRelease = { XCTFail("cancelling a fired hold must not stop dictation") }
+        key.onHoldCancelled = { holdCancelled = true }
 
         _ = key.beginTracking(UITouch(), with: nil)
         XCTAssertEqual(presses, 1, "touch-down, before the lift")
@@ -81,6 +84,14 @@ final class HexKeyGestureTests: XCTestCase {
         XCTAssertEqual(presses, 2)
         XCTAssertEqual(abandoned, 1, "the system took the touch: drop it")
         XCTAssertEqual(dictations, 1)
+        XCTAssertFalse(holdCancelled)
+
+        _ = key.beginTracking(UITouch(), with: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(HexKeyGesture.holdDuration + 0.1))
+        XCTAssertEqual(dictations, 2, "the hold fired")
+        key.cancelTracking(with: nil)
+        XCTAssertEqual(abandoned, 1, "a fired hold does not abandon its capture")
+        XCTAssertTrue(holdCancelled, "the keyboard can resize without stopping dictation")
     }
 }
 

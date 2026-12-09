@@ -257,6 +257,12 @@ struct FullKeyboardSnapshotStage: View {
             ? Color(red: 0x09 / 255, green: 0x0A / 255, blue: 0x0C / 255)
             : Color(red: 0xF5 / 255, green: 0xF6 / 255, blue: 0xF8 / 255)
         let backdrop = FullKeyboardPalette(isDark: darkApp || darkField).backdrop
+        let compact = state == "compact-dictation"
+        let keyboardHeight = compact
+            ? FullKeyboardView.compactDictationHeight(
+                metrics: KeyboardMetrics.for(.portrait, posture: .unfoldedWide), orientation: .portrait
+            )
+            : KeyboardLayout.height(for: .portrait, numberRow: FullKeyboardSettings().numberRow)
         VStack(spacing: 0) {
             Spacer()
             Text(landed ?? draft)
@@ -272,12 +278,13 @@ struct FullKeyboardSnapshotStage: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
             FullKeyboardFixture(state: state, draft: draft, darkKeyboard: darkApp || darkField)
-                .frame(height: KeyboardLayout.height(for: .portrait, numberRow: FullKeyboardSettings().numberRow)
+                .frame(height: keyboardHeight
                     + (state == "emoji-search" ? KeyboardMetrics.for(.portrait).stripHeight : 0)
                     // `--short-by 20`: a view shorter than the keyboard asks for, as iOS gives in Spotlight.
                     - (Self.argument(after: "--short-by").flatMap(Double.init).map { CGFloat($0) } ?? 0))
                 .background(Color(uiColor: backdrop).ignoresSafeArea(edges: .bottom))
         }
+        .ignoresSafeArea(.container, edges: compact ? .horizontal : [])
         .background(canvas.ignoresSafeArea())
         .preferredColorScheme(darkApp ? .dark : .light)
         .onReceive(NotificationCenter.default.publisher(for: MotionTrace.landed)) { note in
@@ -312,7 +319,7 @@ private struct FullKeyboardFixture: UIViewRepresentable {
         let now: TimeInterval = 10_000
         let warm = KeyboardSnapshot(state: .ready, heartbeat: now - 0.1, expiresAt: now + 14 * 60)
         switch state {
-        case "recording", "live-words":
+        case "recording", "live-words", "compact-dictation":
             model.configureFixture(
                 snapshot: KeyboardSnapshot(
                     state: .recording,
@@ -351,6 +358,10 @@ private struct FullKeyboardFixture: UIViewRepresentable {
         }
 
         DictationLanguageFixture.apply(to: model)
+        if state == "compact-dictation" {
+            model.liveText.begin(showsPreview: true, typesIntoField: false)
+            model.liveText.update(LiveTranscript(settled: "I should be home by seven thirty. Start without me.", tentative: ""))
+        }
         let view = FullKeyboardView(model: model, target: context.coordinator.target)
         if state.hasPrefix("emoji") {
             view.emojiOverride = true
@@ -368,6 +379,8 @@ private struct FullKeyboardFixture: UIViewRepresentable {
         view.orientationOverride = .portrait
         view.drawsBackdrop = true
         view.prepareForField()
+        view.compactDictationEnabled = state == "compact-dictation"
+        if state == "compact-dictation" { view.engine.joinsUnfoldedKeyboard = true }
         view.warmUpTextCheckerAsync()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {

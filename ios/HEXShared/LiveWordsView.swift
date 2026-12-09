@@ -30,6 +30,10 @@ final class LiveWordsView: UIView {
     var placeholder = "" { didSet { if placeholder != oldValue { relayout(animated: false) } } }
     /// The band above the box where a line leaving the top fades out.
     static let edge: CGFloat = 14
+    var showsFadeBand = true {
+        didSet { if showsFadeBand != oldValue { setNeedsLayout() } }
+    }
+    var fadeBandHeight: CGFloat { showsFadeBand ? Self.edge : 0 }
 
     private let canvas = LiveWordsCanvas()
     /// Scrolls (its bounds' origin moves) under the box and the band, which stay put.
@@ -49,7 +53,11 @@ final class LiveWordsView: UIView {
     private var slowestUpdate: CFTimeInterval = 0
     private let reduceMotion = UIAccessibility.isReduceMotionEnabled
 
-    var lineHeight: CGFloat { (font.lineHeight * 1.08).rounded(.up) }
+    static func lineHeight(for font: UIFont) -> CGFloat {
+        (font.lineHeight * 1.08).rounded(.up)
+    }
+
+    var lineHeight: CGFloat { Self.lineHeight(for: font) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -63,7 +71,6 @@ final class LiveWordsView: UIView {
         edgeMask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
         edgeMask.startPoint = CGPoint(x: 0.5, y: 0)
         edgeMask.endPoint = CGPoint(x: 0.5, y: 1)
-        layer.mask = edgeMask
     }
 
     @available(*, unavailable)
@@ -97,14 +104,16 @@ final class LiveWordsView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let geometryChanged = scroller.bounds.size != bounds.size || canvas.frame.minY != fadeBandHeight
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         edgeMask.frame = bounds
-        edgeMask.locations = [0, NSNumber(value: Double(Self.edge / max(1, bounds.height)))]
+        layer.mask = showsFadeBand ? edgeMask : nil
+        edgeMask.locations = [0, NSNumber(value: Double(fadeBandHeight / max(1, bounds.height)))]
         scroller.bounds.size = bounds.size
         scroller.center = CGPoint(x: bounds.midX, y: bounds.midY)
         CATransaction.commit()
-        if canvas.bounds.width != bounds.width { relayout(animated: false) }
+        if geometryChanged { relayout(animated: false) }
     }
 
     /// Draws the words as they are now. Animated: the change cross-fades, and the block moves
@@ -116,7 +125,7 @@ final class LiveWordsView: UIView {
         let moves = animated && !reduceMotion
         let attributed = attributedWords()
         let height = canvas.layOut(attributed, width: bounds.width, lineHeight: lineHeight)
-        let visible = max(lineHeight, bounds.height - Self.edge)
+        let visible = max(lineHeight, bounds.height - fadeBandHeight)
         let overflow = height - visible
         let target = overflow > 0 ? (overflow / lineHeight).rounded(.up) * lineHeight : 0
         if animated {
@@ -128,7 +137,7 @@ final class LiveWordsView: UIView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        canvas.frame = CGRect(x: 0, y: Self.edge, width: bounds.width, height: max(height, lineHeight))
+        canvas.frame = CGRect(x: 0, y: fadeBandHeight, width: bounds.width, height: max(height, lineHeight))
         CATransaction.commit()
         canvas.setNeedsDisplay()
         if target != scrolled {
@@ -191,7 +200,7 @@ final class LiveWordsView: UIView {
     /// The band above the box: a fade from clear at its top to opaque at the first line, or
     /// clear all through once the words are at rest.
     private func setBand(clear: Bool) {
-        let band = Double(Self.edge / max(1, bounds.height))
+        let band = Double(fadeBandHeight / max(1, bounds.height))
         let locations: [NSNumber] = clear ? [NSNumber(value: band * 0.99), NSNumber(value: band)] : [0, NSNumber(value: band)]
         guard edgeMask.locations != locations else { return }
         if !clear {
@@ -209,7 +218,7 @@ final class LiveWordsView: UIView {
         dropped += start
         let shift = CGFloat(above) * lineHeight
         let height = canvas.layOut(attributedWords(), width: bounds.width, lineHeight: lineHeight)
-        canvas.frame = CGRect(x: 0, y: Self.edge, width: bounds.width, height: max(height, lineHeight))
+        canvas.frame = CGRect(x: 0, y: fadeBandHeight, width: bounds.width, height: max(height, lineHeight))
         canvas.setNeedsDisplay()
         scrolled -= shift
         scroller.bounds.origin.y = scrolled

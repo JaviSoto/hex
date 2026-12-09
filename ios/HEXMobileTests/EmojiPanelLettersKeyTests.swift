@@ -148,6 +148,37 @@ final class EmojiPanelLettersKeyTests: XCTestCase {
         assertDrawnEverywhere(results, "the search's results")
     }
 
+    /// Model refreshes must not show the letter keys behind the emoji grid, including
+    /// after leaving emoji search. The panel owns the key plane with the Lab on or off.
+    func testModelRefreshKeepsTheLettersBehindTheEmojiGridHidden() throws {
+        for compactEnabled in [false, true] {
+            let model = KeyboardViewModel()
+            let view = FullKeyboardView(model: model, target: FixtureTextTarget())
+            view.compactDictationEnabled = compactEnabled
+            view.emojiOverride = true
+            view.makeEmojiUsage = { EmojiUsageStore(defaults: self.defaults) }
+            view.frame = CGRect(x: 0, y: 0, width: 402, height: 306)
+            view.layoutIfNeeded()
+            view.openEmojiPanel()
+            _ = try XCTUnwrap(view.emojiPanel)
+            XCTAssertTrue(view.plane.isHidden)
+
+            model.needsGlobeKey.toggle()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertTrue(view.plane.isHidden, "the emoji grid replaces the letter keys; compact dictation enabled: \(compactEnabled)")
+
+            view.beginEmojiSearch()
+            model.needsGlobeKey.toggle()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertFalse(view.plane.isHidden, "emoji search uses the letter keys")
+
+            view.endEmojiSearch()
+            model.needsGlobeKey.toggle()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertTrue(view.plane.isHidden, "closing search returns to the emoji grid")
+        }
+    }
+
     func testKoreanEmojiPanelShowsHangulOnLettersKeyAndNonEmptyLocalizedCategories() throws {
         let model = KeyboardViewModel()
         let view = FullKeyboardView(model: model, target: FixtureTextTarget())

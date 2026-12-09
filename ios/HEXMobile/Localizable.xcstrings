@@ -2485,6 +2485,26 @@
         }
       }
     },
+    "Compact keyboard while dictating" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "听写时使用紧凑键盘"
+          }
+        }
+      }
+    },
+    "Keeps the recording controls and limits the live preview to one line" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留录音控件，实时预览仅显示一行"
+          }
+        }
+      }
+    },
     "Clear emoji history?" : {
       "localizations" : {
         "zh-Hans" : {

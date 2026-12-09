@@ -46,6 +46,17 @@ final class FullKeyboardView: UIView {
     /// (`StripRevealMask`); only while the bar is coming, shown, or going.
     var wordsMask: StripRevealMask?
     var recordingPanel: HexKeyRecordingPanel?
+    var compactDictationEnabled = FullKeyboardSettings().compactDictation {
+        didSet {
+            if compactDictationEnabled != oldValue { scheduleRefreshFromModel() }
+        }
+    }
+    /// Into field keeps the normal keyboard, including Send while recording.
+    var liveDictationTypesIntoField = LiveDictationSettings().typesIntoField {
+        didSet {
+            if liveDictationTypesIntoField != oldValue { scheduleRefreshFromModel() }
+        }
+    }
     /// The words so far over the keys while recording (Show words as you speak).
     let livePreview = LiveDictationPreviewHost()
     private var styleMenu: HexStyleMenuView?
@@ -271,6 +282,7 @@ final class FullKeyboardView: UIView {
         hexKey.onPressAbandoned = { [weak self] in self?.model.onHexKeyAbandon?() }
         hexKey.onHold = { [weak self] in self?.hexKeyHeld() }
         hexKey.onHoldRelease = { [weak self] in self?.hexKeyReleased() }
+        hexKey.onHoldCancelled = { [weak self] in self?.scheduleRefreshFromModel() }
         hexKey.onMenuOpen = { [weak self] point in
             guard let self else { return }
             // Styles and languages are for dictation, which needs Full Access.
@@ -405,14 +417,34 @@ final class FullKeyboardView: UIView {
     private var padOrientation: KeyboardOrientation?
 
     var preferredHeight: CGFloat {
-        keysHeight + lift
+        isCompactDictation
+            ? Self.compactDictationHeight(metrics: keyboardMetrics, orientation: orientation)
+            : keysHeight + lift
     }
 
-    /// The strip and the keys, without the lift.
-    private var keysHeight: CGFloat {
-        KeyboardLayout.height(
-            for: orientation, posture: engine.posture, phoneSize: engine.phoneSize, pad: engine.pad, numberRow: engine.hasNumberRow
+    private var keyboardMetrics: KeyboardMetrics {
+        KeyboardMetrics.for(
+            orientation, posture: engine.posture, phoneSize: engine.phoneSize, pad: engine.pad, numberRow: engine.hasNumberRow
         )
+    }
+
+    private var keysHeight: CGFloat { keyboardMetrics.totalHeight }
+
+    /// Don't move the keyboard under a held push-to-talk finger.
+    var isCompactDictation: Bool {
+        compactDictationEnabled && showsRecording && !liveDictationTypesIntoField
+            && !hexKey.isTracking && barHoldTouch == nil
+    }
+
+    static func compactDictationHeight(metrics: KeyboardMetrics, orientation: KeyboardOrientation) -> CGFloat {
+        metrics.stripTop + metrics.stripHeight + LiveDictationPreviewView.compactHeight(for: orientation)
+    }
+
+    /// The single preview line below the recording controls.
+    var compactDictationPreviewFrame: CGRect {
+        let y = recordingPanelFrame.maxY
+        let lineHeight = LiveDictationPreviewView.compactHeight(for: orientation)
+        return CGRect(x: 0, y: y, width: bounds.width, height: min(lineHeight, max(0, bounds.maxY - y)))
     }
 
     /// Room above the strip for the emoji search results. The strip itself keeps its height in
@@ -730,7 +762,7 @@ final class FullKeyboardView: UIView {
             engine.orientation = orientation
             engine.horizontalInset = isLandscape ? max(safeAreaInsets.left, safeAreaInsets.right) : 0
             engine.width = bounds.width
-            engine.availableHeight = bounds.height - lift
+            engine.availableHeight = isCompactDictation ? keysHeight : bounds.height - lift
         }
         engine.typingLog?.commitGeometry()
         syncSpatialAutocorrect()
@@ -774,7 +806,14 @@ final class FullKeyboardView: UIView {
         }
         if let globe = layout.key(.globe), (emojiPanel == nil || routedTarget.isSearching) && clipboardPanel == nil {
             globeButton.isHidden = false
-            globeButton.frame = globe.hitFrame.offsetBy(dx: 0, dy: lift)
+            if isCompactDictation {
+                let preview = compactDictationPreviewFrame
+                globeButton.frame = CGRect(
+                    x: globe.hitFrame.minX, y: preview.minY, width: globe.hitFrame.width, height: preview.height
+                )
+            } else {
+                globeButton.frame = globe.hitFrame.offsetBy(dx: 0, dy: lift)
+            }
         } else {
             globeButton.isHidden = true
         }
@@ -852,6 +891,12 @@ final class FullKeyboardView: UIView {
         let recording = model.stagePhase == .starting || model.stagePhase == .recording || model.stagePhase == .transcribing
         if recording != showsRecording {
             setRecording(recording)
+        }
+        // Emoji and clipboard own key visibility while their panels are open.
+        if emojiPanel == nil, clipboardPanel == nil, plane.isHidden != isCompactDictation {
+            plane.isHidden = isCompactDictation
+            setNeedsLayout()
+            onPreferredHeightChange?()
         }
         livePreview.sync()
         refreshRecordingPanel()
@@ -1166,6 +1211,7 @@ final class FullKeyboardView: UIView {
         dictatingFromHexKey = false
         typingLog?.ui("dictation_stop", [TypingLogField("from", .string(source))])
         model.onStopTap?()
+        scheduleRefreshFromModel()
     }
 
     // MARK: - Holding the bar
@@ -1226,6 +1272,7 @@ final class FullKeyboardView: UIView {
         }
         // As the Hex key's: a hold that already fired keeps dictating (Done finishes it).
         endBarHold()
+        if showsRecording { scheduleRefreshFromModel() }
     }
 
     private func barHoldElapsed() {

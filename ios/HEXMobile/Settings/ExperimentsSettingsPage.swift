@@ -107,6 +107,14 @@ struct ExperimentsSettingsPage: View {
             SettingsDivider()
 
             SettingsToggleRow(
+                title: String(localized: "Compact keyboard while dictating"),
+                detail: String(localized: "Keeps the recording controls and limits the live preview to one line"),
+                isOn: keyboardBinding(\.compactDictation)
+            )
+
+            SettingsDivider()
+
+            SettingsToggleRow(
                 title: String(localized: "Two-language dictation"),
                 detail: String(localized: "Checks a second keyboard language and keeps the better match"),
                 isOn: toggleBinding(

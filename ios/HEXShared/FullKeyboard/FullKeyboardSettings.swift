@@ -108,6 +108,7 @@ struct FullKeyboardSettings {
         static let keyFlicks = "settings.keyboardKeyFlicks"
         static let dictationBarAutoStart = "settings.dictationBarAutoStart"
         static let joinKeyboardWhenUnfolded = "experiments.joinKeyboardWhenUnfolded"
+        static let compactDictation = "experiments.compactDictation"
         static let dvorakPunctuation = "experiments.dvorakPunctuation"
         static let commaPeriodKeys = "experiments.commaPeriodKeys"
         static let quickAccents = "experiments.quickAccents"
@@ -408,6 +409,13 @@ struct FullKeyboardSettings {
     var joinsKeyboardWhenUnfolded: Bool {
         get { defaults?.bool(forKey: Key.joinKeyboardWhenUnfolded) ?? false }
         nonmutating set { defaults?.set(newValue, forKey: Key.joinKeyboardWhenUnfolded) }
+    }
+
+    /// Settings › Labs › Compact keyboard while dictating (off by default). Keep recording
+    /// controls and one line of live text instead of the full keyboard's key rows.
+    var compactDictation: Bool {
+        get { defaults?.bool(forKey: Key.compactDictation) ?? false }
+        nonmutating set { defaults?.set(newValue, forKey: Key.compactDictation) }
     }
 
     /// Settings › Labs › Dvorak punctuation keys (off by default): English's Dvorak
