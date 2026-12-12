@@ -122,6 +122,7 @@ struct FullKeyboardSettings {
         static let keyFlicks = "settings.keyboardKeyFlicks"
         static let dictationBarAutoStart = "settings.dictationBarAutoStart"
         static let joinKeyboardWhenUnfolded = "experiments.joinKeyboardWhenUnfolded"
+        static let landscapeDismissKey = "experiments.landscapeDismissKey"
         static let dvorakPunctuation = "experiments.dvorakPunctuation"
         static let commaPeriodKeys = "experiments.commaPeriodKeys"
         static let noCommaKey = "experiments.noCommaKey"
@@ -417,6 +418,11 @@ struct FullKeyboardSettings {
     var keyFlicks: Bool {
         get { defaults?.object(forKey: Key.keyFlicks) as? Bool ?? true }
         nonmutating set { defaults?.set(newValue, forKey: Key.keyFlicks) }
+    }
+
+    var landscapeDismissKey: Bool {
+        get { defaults?.bool(forKey: Key.landscapeDismissKey) ?? false }
+        nonmutating set { defaults?.set(newValue, forKey: Key.landscapeDismissKey) }
     }
 
     /// Settings › Labs › Join the keyboard when unfolded: on the Duo unfolded and held

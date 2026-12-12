@@ -16,6 +16,7 @@ extension KeyboardLayout {
         language: KeyboardLanguage,
         letters: KeyboardLetterLayout = .own,
         hexPlacement placement: HexKeyPlacement,
+        showsDismiss: Bool = false,
         dvorakPunctuation: Bool = false,
         commaPeriodKeys: Bool = false,
         noCommaKey: Bool = false
@@ -125,12 +126,22 @@ extension KeyboardLayout {
         if !placement.isInStrip {
             trailing.append((.hex, G.smallKeyWidth, "hex"))
         }
+        if showsDismiss {
+            trailing.append((.dismiss, G.smallKeyWidth, "dismiss"))
+        }
         trailing.append((.returnKey, G.returnWidth, "return"))
+        // On URL and email rows the extras can fill the entire half. Fit their keys
+        // and Return evenly instead of pushing Dismiss past the edge.
+        let available = right - rightEdge
         let trailingWidth = trailing.reduce(0) { $0 + $1.1 + G.gap }
-        let spaceRightWidth = max(G.keyWidth, right - rightEdge - trailingWidth)
+        let fitEvenly = showsDismiss && available - trailingWidth < G.keyWidth
+        let spaceRightWidth = fitEvenly
+            ? (available + G.gap) / CGFloat(trailing.count + 1) - G.gap
+            : max(G.keyWidth, available - trailingWidth)
         add(.space, row: 3, x: rightEdge, w: spaceRightWidth, label: "space", rightHalf: true)
         x = rightEdge + spaceRightWidth + G.gap
-        for (kind, w, label) in trailing {
+        for (kind, width, label) in trailing {
+            let w = fitEvenly ? spaceRightWidth : width
             add(kind, row: 3, x: x, w: w, label: label, rightHalf: true)
             x += w + G.gap
         }

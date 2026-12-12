@@ -435,6 +435,14 @@ struct ExperimentsSettingsPage: View {
                 )
             }
 
+            SettingsDivider()
+
+            SettingsToggleRow(
+                title: String(localized: "Dismiss key in landscape"),
+                detail: String(localized: "Adds a key to the left of Return to hide the keyboard on iPhone and on a floating iPad keyboard"),
+                isOn: keyboardBinding(\.landscapeDismissKey)
+            )
+
             // Only relevant on foldable hardware (iPhone Duo): hide on slab iPhones.
             if FullKeyboardView.isFoldable {
                 SettingsDivider()

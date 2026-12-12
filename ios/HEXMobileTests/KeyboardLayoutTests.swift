@@ -3278,6 +3278,20 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(KeyboardLayout(width: 402).metrics, KeyboardMetrics.portrait.withAppleBar(turned: false))
     }
 
+    func testLandscapeDismissKeyFitsBesideReturnWithoutDuplicatingTheIPadKey() throws {
+        for layout in [
+            KeyboardLayout(width: 801, field: .email, posture: .unfoldedWide, hexPlacement: .rightOfSpace, showsDismiss: true),
+            KeyboardLayout(width: 320, pad: .floating, showsDismiss: true),
+            KeyboardLayout(width: 1194, orientation: .landscape, pad: .docked(.medium), showsDismiss: true),
+        ] {
+            XCTAssertEqual(layout.keys.filter { $0.kind == .dismiss }.count, 1)
+            let dismiss = try XCTUnwrap(layout.key(.dismiss))
+            let enter = try XCTUnwrap(layout.key(.returnKey))
+            XCTAssertFalse(dismiss.frame.intersects(enter.frame))
+            XCTAssertLessThanOrEqual(max(dismiss.frame.maxX, enter.frame.maxX), layout.width + 0.001)
+        }
+    }
+
     func testPadTargetsTileTheKeyAreaAndKeycapsNeverOverlap() {
         for layout in padLayouts() {
             let area = layout.touchAreaFrame

@@ -336,6 +336,24 @@ extension FullKeyboardEngineTests {
         XCTAssertTrue(engine.layout.isSplit)
     }
 
+    func testLandscapeDismissKeyHidesTheKeyboardAndKeepsReturnOnTheRight() throws {
+        engine.landscapeDismissKey = true
+        XCTAssertNil(engine.layout.key(.dismiss))
+        engine.width = 801
+        engine.orientation = .landscape
+        let dismiss = try XCTUnwrap(engine.layout.key(.dismiss))
+        XCTAssertLessThan(dismiss.frame.maxX, try XCTUnwrap(engine.layout.key(.returnKey)).frame.minX)
+        var dismissed = false
+        engine.onDismissKey = { dismissed = true }
+        tap(.dismiss)
+        XCTAssertTrue(dismissed)
+        XCTAssertTrue(target.text.isEmpty)
+        tap(.returnKey)
+        XCTAssertEqual(target.text, "\n")
+        engine.landscapeDismissKey = false
+        XCTAssertNil(engine.layout.key(.dismiss))
+    }
+
     func testEmailFieldShowsAtAndDot() {
         target.keyboardType = .emailAddress
         engine.configureForField()

@@ -35,6 +35,15 @@ extension FullKeyboardView {
         onPreferredHeightChange?()
     }
 
+    func syncLandscapeDismissKey() {
+        let on = FullKeyboardSettings().landscapeDismissKey
+        guard engine.landscapeDismissKey != on else { return }
+        plane.cancelAllTouches()
+        dismissStyleMenu()
+        engine.landscapeDismissKey = on
+        setNeedsLayout()
+    }
+
     /// Settings › Labs › Join the keyboard when unfolded: the Duo unfolded upright draws
     /// one keyboard rather than the split one. The rows keep their heights, so the host is asked
     /// for nothing.
@@ -174,6 +183,7 @@ extension FullKeyboardView {
             syncHexPlacement()
             syncNumberRow()
             syncJoinsUnfoldedKeyboard()
+            syncLandscapeDismissKey()
             syncDvorakPunctuation()
             syncCommaPeriodKeys()
             syncNoCommaKey()

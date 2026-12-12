@@ -23,7 +23,7 @@ nonisolated enum KeyKind: Equatable, Hashable, Sendable {
     case globe
     /// Opens the emoji panel (Settings › Keyboard › Emoji).
     case emoji
-    /// Hides the keyboard, as Apple's iPad keyboard's bottom-right key does (docked iPad only).
+    /// Hides the keyboard, as Apple's iPad keyboard's bottom-right key does.
     case dismiss
 }
 
@@ -678,6 +678,7 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
         pad: KeyboardPadPlacement? = nil,
         numberRow: Bool = false,
         joinsUnfoldedKeyboard: Bool = false,
+        showsDismiss: Bool = false,
         dvorakPunctuation: Bool = false,
         commaPeriodKeys: Bool = false,
         noCommaKey: Bool = false,
@@ -748,6 +749,7 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
                 language: language,
                 letters: letters,
                 hexPlacement: hexPlacement,
+                showsDismiss: showsDismiss,
                 dvorakPunctuation: self.dvorakPunctuation,
                 commaPeriodKeys: self.commaPeriodKeys,
                 noCommaKey: self.noCommaKey
@@ -768,6 +770,7 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
                 hexPlacement: hexPlacement,
                 posture: posture,
                 joinedUnfoldedWide: joinsUnfoldedKeyboard && posture == .unfoldedWide && orientation == .portrait,
+                showsDismiss: showsDismiss,
                 dvorakPunctuation: self.dvorakPunctuation,
                 commaPeriodKeys: self.commaPeriodKeys,
                 noCommaKey: self.noCommaKey
@@ -1044,6 +1047,7 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
         hexPlacement placement: HexKeyPlacement,
         posture: KeyboardPosture,
         joinedUnfoldedWide: Bool,
+        showsDismiss: Bool,
         dvorakPunctuation: Bool,
         commaPeriodKeys: Bool,
         noCommaKey: Bool = false
@@ -1285,6 +1289,15 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
                 add(kind, row: 3, x: x, w: w, label: label)
                 x += w + m.gap
             }
+        }
+
+        // Share Return's columns so the space bar and all other touch targets stay put.
+        if showsDismiss, let index = drawn.firstIndex(where: { $0.kind == .returnKey }) {
+            let frame = drawn[index].frame
+            let dismissWidth = min(referenceW, (frame.width - m.gap) / 2)
+            drawn[index].frame.origin.x += dismissWidth + m.gap
+            drawn[index].frame.size.width -= dismissWidth + m.gap
+            add(.dismiss, row: 3, x: frame.minX, w: dismissWidth, label: "dismiss")
         }
 
         // Settings › Labs › Dvorak punctuation: a semicolon just left of the space bar,

@@ -349,6 +349,7 @@ final class FullKeyboardView: UIView {
             syncHexPlacement()
             syncNumberRow()
             syncJoinsUnfoldedKeyboard()
+            syncLandscapeDismissKey()
             syncDvorakPunctuation()
             syncCommaPeriodKeys()
             syncNoCommaKey()
@@ -449,6 +450,7 @@ final class FullKeyboardView: UIView {
         engine.phoneSize = phoneSize
         engine.windowInset = inset
         engine.pad = pad
+        engine.floatingInLandscape = pad == .floating && size.width > size.height
         self.padOrientation = padOrientation
         syncGlobe()
         if postureChanges { refreshStrip() }
