@@ -15,6 +15,7 @@ final class KeyboardViewController: UIInputViewController {
     private static let processLaunchedAt = Date().timeIntervalSince1970
     private var surface: UIView?
     private var fullKeyboard: FullKeyboardView?
+    private weak var keyboardRightConstraint: NSLayoutConstraint?
     /// The dictation bar's emoji panel, at the full keyboard's height while it's open, and
     /// the index it reads (kept while the keyboard runs, as the full keyboard's).
     private var barEmojiPanel: EmojiPanelView?
@@ -313,9 +314,22 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         if let fullKeyboard {
+            syncKeyboardWidth()
             applyHeight(fullKeyboard.preferredHeight)
         } else {
             applyBarInset()
+        }
+    }
+
+    private func syncKeyboardWidth() {
+        guard let keyboardRightConstraint, let scene = view.window?.windowScene else { return }
+        let overflow = KeyboardPosture.keyboardOverflow(
+            width: view.bounds.width,
+            sceneSize: scene.coordinateSpace.bounds.size,
+            isFoldable: FullKeyboardView.isFoldable
+        )
+        if keyboardRightConstraint.constant != -overflow {
+            keyboardRightConstraint.constant = -overflow
         }
     }
 
@@ -919,9 +933,11 @@ final class KeyboardViewController: UIInputViewController {
             view.addSubview(mounted)
         }
         let top = mounted.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset)
+        let right = mounted.rightAnchor.constraint(equalTo: view.rightAnchor)
+        keyboardRightConstraint = wantsFull ? right : nil
         NSLayoutConstraint.activate([
-            mounted.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            mounted.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            mounted.leftAnchor.constraint(equalTo: view.leftAnchor),
+            right,
             top,
             mounted.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
@@ -978,6 +994,7 @@ final class KeyboardViewController: UIInputViewController {
         let shouldSyncSettings = lastSettingsSyncAt == 0 || (!isRecordingOrStarting && now - lastSettingsSyncAt >= 1.0)
         if shouldSyncSettings {
             lastSettingsSyncAt = now
+            syncKeyboardWidth()
             updateKeyboardTraits()
             let kbSettings = FullKeyboardSettings()
             hapticsSetting = kbSettings.haptics

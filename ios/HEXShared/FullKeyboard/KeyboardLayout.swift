@@ -164,6 +164,15 @@ nonisolated enum KeyboardPosture: Equatable, Sendable {
         return screenSize.width > screenSize.height ? .unfoldedWide : .unfoldedTall
     }
 
+    /// After unfolding, UIKit can still clamp touches to the cover scene even though
+    /// the keyboard window is wider. Keep that last coordinate inside the key plane.
+    static func keyboardOverflow(width: CGFloat, sceneSize: CGSize, isFoldable: Bool) -> CGFloat {
+        guard sceneSize.width > 0, sceneSize.height > 0,
+              width > max(sceneSize.width, sceneSize.height),
+              current(screenSize: sceneSize, isFoldable: isFoldable) == .cover else { return 0 }
+        return max(0, width - sceneSize.width - 1)
+    }
+
     /// Apple splits its keyboard on the Duo unfolded and held upright (the inner screen wider
     /// than tall); Hex does too, unless Settings › Labs › Join the keyboard when
     /// unfolded asks for the joined one. Apple's Split Keyboard preference can't be read.
